@@ -10,7 +10,7 @@ on:
         description: Full commit SHA from goldlexx/goldlexx-tools
         required: true
         type: string
-        default: 1f27c8234e79716e191e70a8e359268340b27b02
+        default: 1cadb18f2c8b7fa3552958e903da14e7ab8ca375
 
 permissions: {}
 
@@ -21,15 +21,16 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     permissions:
       contents: read
       pages: read
     env:
-      SOURCE_SHA: ${{ inputs.source_sha || '1f27c8234e79716e191e70a8e359268340b27b02' }}
+      SOURCE_SHA: ${{ inputs.source_sha || '1cadb18f2c8b7fa3552958e903da14e7ab8ca375' }}
       IMAGE_TOOLS_DIRECTION: photo
       IMAGE_TOOLS_BASE: /
       SITE_ORIGIN: https://photo.goldlexx.ru
-      IMAGE_TOOLS_READY_DIRECTIONS: photo,documents,audio
+      IMAGE_TOOLS_READY_DIRECTIONS: photo,documents,audio,video
     steps:
       - name: Validate source SHA
         shell: bash
@@ -39,6 +40,32 @@ jobs:
             exit 1
           fi
 
+      - name: Require accepted source and successful main checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          # The source repository is public; use the authenticated API for rate limits.
+          deadline=$((SECONDS + 4500))
+          for workflow in ci.yml fast-feedback.yml; do
+            while true; do
+              response="$(curl --fail --silent --show-error --retry 3 \
+                -H 'Accept: application/vnd.github+json' \
+                -H "Authorization: Bearer $GH_TOKEN" \
+                "https://api.github.com/repos/goldlexx/goldlexx-tools/actions/workflows/$workflow/runs?branch=main&event=push&head_sha=$SOURCE_SHA&per_page=5")"
+              state="$(jq -r '.workflow_runs[0].conclusion // .workflow_runs[0].status // "missing"' <<< "$response")"
+              case "$state" in
+                success) echo "PASS $workflow $SOURCE_SHA"; break ;;
+                failure|cancelled|timed_out|action_required|startup_failure|stale|neutral|skipped)
+                  echo "::error::$workflow did not pass: $state"; exit 1 ;;
+              esac
+              if (( SECONDS >= deadline )); then echo "::error::Source CI wait expired"; exit 1; fi
+              echo "Waiting for $workflow: $state"
+              sleep 30
+            done
+          done
       - uses: actions/configure-pages@v5
         id: pages
 
@@ -98,3 +125,23 @@ jobs:
     steps:
       - uses: actions/deploy-pages@v4
         id: deployment
+
+  verify-production:
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      SOURCE_SHA: ${{ inputs.source_sha || '1cadb18f2c8b7fa3552958e903da14e7ab8ca375' }}
+    steps:
+      - name: Verify PHOTO release and VIDEO navigation
+        shell: bash
+        run: |
+          set -euo pipefail
+          for lang in ru en; do
+            prefix=""
+            if [[ "$lang" == en ]]; then prefix="/en"; fi
+            curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 --max-time 30 "https://photo.goldlexx.ru$prefix/" -o "$RUNNER_TEMP/photo-$lang.html"
+            grep -Fq "id=\"section-video\" href=\"https://video.goldlexx.ru$prefix/\"" "$RUNNER_TEMP/photo-$lang.html"
+            grep -Fq "class=\"footer-link\" href=\"https://video.goldlexx.ru$prefix/\"" "$RUNNER_TEMP/photo-$lang.html"
+          done
+          curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 "https://photo.goldlexx.ru/build-info.json" | jq -e --arg sha "$SOURCE_SHA" '.source_sha == $sha'
