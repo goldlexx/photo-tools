@@ -95,7 +95,21 @@ jobs:
           cache: npm
 
       - run: npm ci --ignore-scripts
-      - run: npm run build
+      - name: Build PHOTO (analytics disabled unless explicitly enabled)
+        env:
+          PHOTO_ANALYTICS_ENABLED: ${{ vars.PHOTO_ANALYTICS_ENABLED }}
+          PHOTO_COUNTER: ${{ vars.PHOTO_YM_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export VITE_YM_PROFILE=photo-opt-in VITE_YM_ID=''
+          if [[ "$PHOTO_ANALYTICS_ENABLED" == 'true' ]]; then
+            [[ "$PHOTO_COUNTER" =~ ^[1-9][0-9]{0,11}$ ]] || { echo "::error::Invalid PHOTO counter"; exit 1; }
+            # Refuse to enable tracking on older accepted revisions without route/privacy gates.
+            grep -q 'photo-opt-in' src/core/analytics.ts || { echo "::error::PHOTO analytics guard missing"; exit 1; }
+            export VITE_YM_ID="$PHOTO_COUNTER"
+          fi
+          npm run build
       - run: python3 scripts/stage-legal-sources.py dist-photo
       - run: node qa/legal-release.mjs
 
