@@ -1,16 +1,12 @@
 name: Deploy PHOTO to GitHub Pages
 
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/pages.yml']
   workflow_dispatch:
     inputs:
       source_sha:
         description: Full commit SHA from goldlexx/goldlexx-tools
         required: true
         type: string
-        default: 1cadb18f2c8b7fa3552958e903da14e7ab8ca375
 
 permissions: {}
 
@@ -20,13 +16,14 @@ concurrency:
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
       pages: read
     env:
-      SOURCE_SHA: ${{ inputs.source_sha || '1cadb18f2c8b7fa3552958e903da14e7ab8ca375' }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
       IMAGE_TOOLS_DIRECTION: photo
       IMAGE_TOOLS_BASE: /
       SITE_ORIGIN: https://photo.goldlexx.ru
@@ -145,7 +142,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
-      SOURCE_SHA: ${{ inputs.source_sha || '1cadb18f2c8b7fa3552958e903da14e7ab8ca375' }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
     steps:
       - name: Verify PHOTO release and VIDEO navigation
         shell: bash
